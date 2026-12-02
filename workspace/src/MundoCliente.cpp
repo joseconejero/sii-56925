@@ -24,11 +24,9 @@ CMundo::CMundo()
 
 CMundo::~CMundo()
 {
-	close(fifoCS);
-    	unlink("/tmp/FIFO_CS");
-    	close(fifoSC);
-    	munmap(pMemCompartida, sizeof(DatosMemCompartida));
-    	unlink("/tmp/datosBot.txt");
+	conexion.Close();
+	munmap(pMemCompartida, sizeof(DatosMemCompartida));
+	unlink("/tmp/datosBot.txt");
 }
 
 void CMundo::InitGL()
@@ -121,43 +119,35 @@ void CMundo::OnDraw()
 }
 
 void CMundo::OnTimer(int value)
-{	
+{
+	// Recibir las coordenadas del servidor
 	char cad[200];
-    	int n = read(fifoSC, cad, sizeof(cad) - 1);
-   	 if (n <= 0) exit(0);          // el servidor ha terminado
-    	cad[n] = '\0';
+	int n = conexion.Receive(cad, sizeof(cad) - 1);
+	if (n <= 0) exit(0);          // el servidor ha terminado
+	cad[n] = '\0';
 
-    	sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
-           &esfera.centro.x, &esfera.centro.y,
-           &jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
-           &jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2,
-           &puntos1, &puntos2);
+	sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
+	       &esfera.centro.x, &esfera.centro.y,
+	       &jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
+	       &jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2,
+	       &puntos1, &puntos2);
 
-    	// Datos para el bot
-    	pMemCompartida->esfera = esfera;
-    	pMemCompartida->raqueta1 = jugador1;
-
-    	switch (pMemCompartida->accion) {
-    	    case 1:  OnKeyboardDown('w', 0, 0); break;
-    	    case -1: OnKeyboardDown('s', 0, 0); break;
-   	}	
-	// Actualiza datos del bot
+	// Datos para el bot
 	pMemCompartida->esfera = esfera;
 	pMemCompartida->raqueta1 = jugador1;
 
-	// Aplica la accion decidida por el bot
+	// Acción decidida por el bot: se envía como tecla al servidor
 	switch (pMemCompartida->accion) {
 	    case 1:  OnKeyboardDown('w', 0, 0); break;   // arriba
 	    case -1: OnKeyboardDown('s', 0, 0); break;   // abajo
-	    case 0:  jugador1.velocidad.y = 0;  break;   // estático
 	}
 }
 
 void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 {
-	write(fifoCS, &key, 1);
+	char c = key;
+	conexion.Send(&c, 1);
 }
-
 void CMundo::Init()
 {
 	Plano p;
@@ -195,29 +185,22 @@ void CMundo::Init()
 	    exit(1);
 	}
 	ftruncate(fdMem, sizeof(DatosMemCompartida));
-	pMemCompartida = (DatosMemCompartida *) mmap(NULL, sizeof(DatosMemCompartida), PROT_READ | PROT_WRITE, MAP_SHARED, fdMem, 0);
+	pMemCompartida = (DatosMemCompartida *) mmap(NULL, sizeof(DatosMemCompartida), PROT_READ | PROT_WRITE, 		          MAP_SHARED, fdMem, 0);
 	close(fdMem);
 	if (pMemCompartida == MAP_FAILED) {
 	    perror("Error en la proyeccion del fichero");
 	    exit(1);
 	}
 	pMemCompartida->accion = 0;
-	// Tubería servidor -> cliente (lectura)
-	fifoSC = open("/tmp/FIFO_SC", O_RDONLY);
-	if (fifoSC < 0) {
-	    perror("No puede abrirse FIFO_SC (¿está el servidor arrancado?)");
+
+	char nombre[100];
+	printf("Introduce tu nombre: ");
+	scanf("%99s", nombre);
+
+	char ip[] = "127.0.0.1";
+	if (conexion.Connect(ip, 12000) < 0) {
+	    printf("No se pudo conectar con el servidor\n");
 	    exit(1);
 	}
-	
-	// Tubería cliente -> servidor (escritura)
-	unlink("/tmp/FIFO_CS");
-	if (mkfifo("/tmp/FIFO_CS", 0600) < 0) {
-	    perror("No puede crearse FIFO_CS");
-	    exit(1);
-	}
-	fifoCS = open("/tmp/FIFO_CS", O_WRONLY);
-	if (fifoCS < 0) {
-	    perror("No puede abrirse FIFO_CS");
-	    exit(1);
-}
+	conexion.Send(nombre, strlen(nombre) + 1);
 }

@@ -13,8 +13,13 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <signal.h>
+#include <mutex>
+struct ArgsHilo { CMundo* mundo; int indice; };
 
-void* hilo_comandos(void* d);
+void* hilo_conexiones(void* d);
+void* hilo_cliente(void* d);
+
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
@@ -27,9 +32,9 @@ CMundo::CMundo()
 CMundo::~CMundo()
 {
 	close(fifo);        // logger
-    	close(fifoSC);
-    	unlink("/tmp/FIFO_SC");
-    	if (fifoCS >= 0) close(fifoCS);
+	for (size_t i = 0; i < conexiones.size(); i++)
+		conexiones[i].Close();
+	servidor.Close();
 }
 
 void CMundo::InitGL()
@@ -177,25 +182,17 @@ void CMundo::OnTimer(int value)
     		close(fifo);
     		exit(0);
 	}
-	/*
-	// Actualiza datos del bot
-	pMemCompartida->esfera = esfera;
-	pMemCompartida->raqueta1 = jugador1;
-
-	// Aplica la accion decidida por el bot
-	switch (pMemCompartida->accion) {
-	    case 1:  OnKeyboardDown('w', 0, 0); break;   // arriba
-	    case -1: OnKeyboardDown('s', 0, 0); break;   // abajo
-	    case 0:  jugador1.velocidad.y = 0;  break;   // estático
-	}
-	*/
+	
 	char cad[200];
 	sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d",
-        esfera.centro.x, esfera.centro.y,
-        jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
-        jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
-        puntos1, puntos2);
-	write(fifoSC, cad, strlen(cad) + 1);
+		esfera.centro.x, esfera.centro.y,
+		jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
+		jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
+		puntos1, puntos2);
+
+	std::lock_guard<std::mutex> lock(mtx);
+	for (size_t i = 0; i < conexiones.size(); i++)
+		conexiones[i].Send(cad, strlen(cad) + 1);
 }
 
 void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
@@ -236,48 +233,74 @@ void CMundo::Init()
 	jugador2.g=0;
 	jugador2.x1=6;jugador2.y1=-1;
 	jugador2.x2=6;jugador2.y2=1;
+	
 	fifo = open("/tmp/FIFO", O_WRONLY);
 	if (fifo < 0) {
 	    perror("No puede abrirse el FIFO");
 	}
-	// Tubería servidor -> cliente
-	unlink("/tmp/FIFO_SC");
-	if (mkfifo("/tmp/FIFO_SC", 0600) < 0) {
-	    perror("No puede crearse FIFO_SC");
-	    exit(1);
-	}
-	unlink("/tmp/FIFO_CS");    // por si quedó de una ejecución anterior
-	fifoCS = -1;
-	fifoSC = open("/tmp/FIFO_SC", O_WRONLY);   // espera a que arranque el cliente
-	if (fifoSC < 0) {
-	    perror("No puede abrirse FIFO_SC");
-	    exit(1);
-	}
 
-	// Hilo que recibe las teclas
-	pthread_create(&thid1, NULL, hilo_comandos, this);
+	signal(SIGPIPE, SIG_IGN);     // si un cliente se va, no matar al servidor al escribirle
+
+	char ip[] = "127.0.0.1";
+	if (servidor.InitServer(ip, 12000) < 0) {
+	    printf("No se pudo iniciar el servidor\n");
+	    exit(1);
+	}
+	pthread_create(&thid_conexiones, NULL, hilo_conexiones, this);
+
 }
-void* hilo_comandos(void* d)
+void* hilo_conexiones(void* d)
 {
     CMundo* p = (CMundo*) d;
-    p->RecibeComandosJugador();
+    p->GestionaConexiones();
     return NULL;
 }
 
-void CMundo::RecibeComandosJugador()
+void* hilo_cliente(void* d)
 {
-    // el cliente crea FIFO_CS; esperamos a que exista
-    int fd;
-    while ((fd = open("/tmp/FIFO_CS", O_RDONLY)) < 0)
-        usleep(100000);
-    fifoCS = fd;
+    ArgsHilo* a = (ArgsHilo*) d;
+    a->mundo->RecibeComandosJugador(a->indice);
+    delete a;
+    return NULL;
+}
+
+void CMundo::GestionaConexiones()
+{
+    while (1) {
+        Socket s = servidor.Accept();
+
+        char nombre[100];
+        s.Receive(nombre, sizeof(nombre));
+        printf("%s se ha conectado.\n", nombre);
+
+        int indice;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            conexiones.push_back(s);
+            nombres.push_back(nombre);
+            indice = conexiones.size() - 1;
+        }
+
+        pthread_t th;
+        ArgsHilo* a = new ArgsHilo{this, indice};
+        pthread_create(&th, NULL, hilo_cliente, a);
+        pthread_detach(th);
+    }
+}
+
+void CMundo::RecibeComandosJugador(int indice)
+{
+    Socket s;
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        s = conexiones[indice];      // copia local: el vector puede crecer mientras tanto
+    }
+    Raqueta* r = (indice == 0) ? &jugador1 : &jugador2;
 
     while (1) {
-        unsigned char key;
-        if (read(fifoCS, &key, 1) <= 0) break;   // el cliente se ha cerrado
-        if (key == 's') jugador1.velocidad.y = -4;
-        if (key == 'w') jugador1.velocidad.y = 4;
-        if (key == 'l') jugador2.velocidad.y = -4;
-        if (key == 'o') jugador2.velocidad.y = 4;
+        char c;
+        if (s.Receive(&c, 1) <= 0) break;     // este cliente se ha desconectado
+        if (c == 'w') r->velocidad.y = 4;
+        if (c == 's') r->velocidad.y = -4;
     }
 }

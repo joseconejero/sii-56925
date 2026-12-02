@@ -9,6 +9,7 @@ SET(COMMON_SRCS
     src/Plano.cpp
     src/Raqueta.cpp
     src/Vector2D.cpp
+    src/Socket.cpp
 )
 SET(COMMON_SRCS_1
     src/MundoServidor.cpp
@@ -16,6 +17,7 @@ SET(COMMON_SRCS_1
     src/Plano.cpp
     src/Raqueta.cpp
     src/Vector2D.cpp
+    src/Socket.cpp
 )
 
 add_executable(servidor src/servidor.cpp ${COMMON_SRCS_1})

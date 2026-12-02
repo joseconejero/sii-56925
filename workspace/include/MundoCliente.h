@@ -15,7 +15,7 @@
 #include "Esfera.h"
 #include "Raqueta.h"
 #include "DatosMemCompartida.h"
-
+#include "Socket.h"
 class CMundo  
 {
 public:
@@ -37,9 +37,8 @@ public:
 
 	int puntos1;
 	int puntos2;
-	int fifoSC;   // lector coordenadas
-	int fifoCS;   // escritura de teclas
-	DatosMemCompartida *pMemCompartida; //puntero a memoria 
+	DatosMemCompartida *pMemCompartida; // puntero a memoria compartida (bot)
+	Socket conexion;
 };
 
 #endif // !defined(AFX_MUNDO_H__9510340A_3D75_485F_93DC_302A43B8039A__INCLUDED_)

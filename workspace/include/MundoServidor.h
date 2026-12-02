@@ -6,6 +6,9 @@
 #define AFX_MUNDO_H__9510340A_3D75_485F_93DC_302A43B8039A__INCLUDED_
 
 #include <vector>
+#include <string>
+#include <mutex>
+#include <pthread.h>
 #include "Plano.h"
 
 #if _MSC_VER > 1000
@@ -14,6 +17,7 @@
 
 #include "Esfera.h"
 #include "Raqueta.h"
+#include "Socket.h"
 
 class CMundo  
 {
@@ -37,10 +41,13 @@ public:
 	int puntos1;
 	int puntos2;
 	int fifo;   // descriptor de la tubería hacia el logger
-	int fifoSC;        // servidor -> cliente (coordenadas)
-        int fifoCS;        // cliente -> servidor (teclas)
-    	pthread_t thid1;
-    	void RecibeComandosJugador();
-};
 
+	Socket servidor;
+	std::vector<Socket> conexiones;
+	std::vector<std::string> nombres;
+	std::mutex mtx;
+	pthread_t thid_conexiones;
+	void GestionaConexiones();
+	void RecibeComandosJugador(int indice);
+};
 #endif // !defined(AFX_MUNDO_H__9510340A_3D75_485F_93DC_302A43B8039A__INCLUDED_)
